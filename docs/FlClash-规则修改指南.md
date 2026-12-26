@@ -1,6 +1,6 @@
 # FlClash 分流规则修改指南
 
-这份指南针对 [BaiLiQX/Perfect-Rules](https://github.com/BaiLiQX/Perfect-Rules) 的 **Windows FlClash + 系统代理 + Rule 模式**。目标是用**最小改动**处理误分流，保留已验证的机场节点选择与 DNS 方案。
+**本机分支请先核对 [ASTER 2 号位维护记录](FlClash-ASTER2.md)**。已引用的域名规则在 `main` 维护。调整本机 DNS、探测和端口时使用 `local-flclash-network`，避免覆盖其他设备的脚本。
 
 ## 先判断：是否真的需要改代码？
 
@@ -12,7 +12,7 @@
 | 希望指定域名无条件直连 | `Clash/rules/direct.yaml`（Direct Provider 位于业务组之前） | 需要 |
 | 新增一种独立业务组 | `Clash/FlClash.js` 的策略组、Provider、`rules` 多处 | 需要，影响较大 |
 | 机场节点地区误识别 | `FlClash.js` 的 `regionPatterns` / `regionOrder` | 需要 |
-| DNS 路径异常 | 先检查系统代理、客户端最终 DNS、`#外网通用` 出口；必要时再改 `config["dns"]` | 视情况 |
+| DNS 路径异常 | 先检查 Windows 解析、最终覆写和当前用户代理 | 视情况 |
 
 **诊断的第一步：** 打开 FlClash「连接」页面，找到目标网站请求，记录**实际主机名、命中的规则/策略组、最终节点**。仅凭网页显示异常，不足以断定域名规则写错；也可能是节点 IP 被服务限制、订阅未更新或应用绕过系统代理。
 
@@ -47,7 +47,7 @@ payload:
 直接在 FlClash 面板操作，不改 GitHub：
 
 1. 在「AI」组中手动选一个有效的订阅节点，以固定 AI 出口。
-2. 在「外网通用」组中依次可选机场的自动选择、故障转移、各地区测速组、机场名称（全部节点）组；不再直接铺开每条订阅节点。若需手动选择具体节点，进入机场名称组，或在 AI 组直接手动选节点。该组也是境外 DoH 上游的指定出口。
+2. 本机「外网通用」依次提供故障转移、自动选择、各地区测速组和机场全节点组。需要手动选节点时，进入机场名称组或 AI 组。
 3. YouTube / Google / GitHub 等业务组可以各自选地区、国内直连或外网通用（具体候选由当前订阅生成）。
 4. 避免把「剩余流量」「到期时间」等非真实节点选为出口。
 
@@ -60,10 +60,10 @@ payload:
 | 修改地区识别 | `regionPatterns`、`regionOrder` | 测试机场节点命名变体；不要误把公告节点当地区节点 |
 | 修改地区测速策略 | `regionGroups`、`url-test` | 会影响地区池的自动切换行为 |
 | 修改 AI 的候选节点模式 | `aiNoticePattern`、`aiClientNoticePattern`、`aiOptions`、`createBusinessGroup` | 外网通用、自动选择、故障转移、地区测速组在前，过滤提示后的真实节点在后；保留订阅顺序 |
-| 修改「外网通用」 | `generalProxyGroup` | 被业务组和境外 DNS 引用，避免引入循环 |
+| 修改「外网通用」 | `generalProxyGroup` | 保留故障转移优先，避免业务组引用循环 |
 | 改业务组优先级 | `config["rules"]` | 需保留 AI / YouTube 的专用优先级 |
 | 加一整个新业务组 | `managedGroups`、`createRuleProvider`、`businessGroups`、`config["rules"]` | 通常还需新增 `Clash/rules/xxx.yaml`、图标映射与测试 |
-| 修改 DNS | `config["dns"]` | 保留 `proxy-server-nameserver` 的代理节点域名解析路径，勿引入代理前 DNS 依赖循环 |
+| 修改 DNS | `config["dns"]` | 2 号位保留系统解析，检查客户端覆写键 |
 
 **不要把整个 `FlClash.js` 粘贴到 `ai.yaml`，也不要把 `payload` 规则当成脚本顶层 `config["rules"]` 的格式。** 一个是 JavaScript 生成配置，另一个是远程 rule-provider 的 YAML 规则集合。
 
@@ -80,17 +80,17 @@ payload:
 ### 方式 B：本地修改（适合多文件、长期维护）
 
 ```bash
-git clone https://github.com/BaiLiQX/Perfect-Rules.git
-cd Perfect-Rules
+git clone https://github.com/BaiLiQX/BaiLiQX-Rules.git
+cd BaiLiQX-Rules
 
-# 用编辑器修改 Clash/rules/*.yaml 或 Clash/FlClash.js
+# 此例只改 main 已引用的 AI 域名文件。修改本机脚本前切换到 local-flclash-network。
 node --test tests/flclash.test.cjs
 
 git diff --check
 git diff
 git add Clash/rules/ai.yaml
 git commit -m "fix(ai): update dedicated domain routing"
-git push origin main
+git status --short --branch
 ```
 
 **命令仅为示例：** `git add` 应替换成实际修改的文件，正式改动可使用新分支和 PR。上述命令不会自动验证在线 DNS、防泄漏或机场节点连接。
@@ -124,6 +124,6 @@ git push origin main
 
 ## 七、上游同步原则
 
-上游仓库是 [n0de-sudo/Perfect-Rules](https://github.com/n0de-sudo/Perfect-Rules)。本 Fork 不会自动同步上游；更新前先比较差异，保留 AI 手动节点、外网通用、无 TUN 默认、境外 DoH 指定出口、规则顺序与 Fork 地址等定制。不要因为上游推出新版本，就直接用它整份覆盖 `Clash/FlClash.js`。
+上游为 [n0de-sudo/Perfect-Rules](https://github.com/n0de-sudo/Perfect-Rules)。同步时先比较差异，保留业务规则顺序、AI 手选节点和本机适配参数。参见[本机差异清单](FlClash-ASTER2.md#合并脚本时保留的差异)。
 
 技术背景与当前限制见 [FlClash 维护说明](FlClash-维护说明.md)、[AI 分流说明](AI-分流说明.md)、[Microsoft 分类说明](Microsoft-分流候选分析.md)。

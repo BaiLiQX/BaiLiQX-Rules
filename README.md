@@ -1,12 +1,14 @@
 # FlClash 本机适配分支
 
-本分支用于 Windows 系统代理模式。客户端使用 `127.0.0.1:7890`，独立核心若已占用 7891，请保留不同端口。脚本只生成 FlClash 配置，不修改 Windows 系统代理、网卡和登录启动项。
+**修改前先看 [ASTER 2 号位本机维护记录](docs/FlClash-ASTER2.md)**，其中列出了双席位边界、网络限制、脚本差异、验证命令和恢复步骤。
+
+本机 FlClash 使用 `127.0.0.1:7890`，临时核心 7891 已清理。日常修改已引用的域名规则，请编辑 [main 的规则目录](https://github.com/BaiLiQX/BaiLiQX-Rules/tree/main/Clash/rules)。本机脚本独立维护，主分支的脚本变更需单独评估。
 
 - **解析**　关闭内核 DNS、Fake-IP、IPv6 和 TUN。本地解析依赖 Windows 可用的 DNS，主分支的国内外 DoH 策略在此分支不生效。
 - **探测**　自动选择、地区测速和故障转移组使用 HTTPS 请求 `www.gstatic.com/generate_204`，期望状态码 204，间隔 300 秒，超时 10 秒。客户端手动测速可能使用独立的超时设置。
 - **分流**　保留订阅节点和业务规则。规则文件继续跟随主分支更新。首次使用时「外网通用」优先故障转移，已有手动选择仍会保留。
 
-导入前备份当前配置。应用后检查实际生效的端口、DNS 和 TUN，确认节点测速和网站分流正常后再开启系统代理。若要恢复主分支行为，重新关联原脚本并应用订阅。
+导入前备份当前配置。应用后检查实际生效的端口、DNS 和 TUN，确认节点测速和网站分流正常后再开启系统代理。若本机出现回归，先恢复上一次可用的本机脚本和客户端覆写。
 
 > 基于 [n0de-sudo/Perfect-Rules](https://github.com/n0de-sudo/Perfect-Rules) 的 Fork。**本 Fork 主要维护 FlClash / Mihomo 分流**，并非原项目全部客户端的同步发行版。
 
@@ -61,7 +63,7 @@ MATCH → 一键代理
 | 拦截 MuMu 模拟器启动广告／消息中心 | [`Clash/rules/mumu-ads.yaml`](Clash/rules/mumu-ads.yaml)：添加明确证实的域名，更新 MuMuAds Provider |
 | 调整业务组优先级、添加整个策略组 | [`Clash/FlClash.js`](Clash/FlClash.js)：`config["rules"]` 和策略组生成逻辑 |
 | 地区识别、测速组、节点候选 | [`Clash/FlClash.js`](Clash/FlClash.js)：`regionPatterns`、`regionOrder`、策略组生成部分 |
-| DoH 上游、Fake-IP 等内核 DNS | [`Clash/FlClash.js`](Clash/FlClash.js)：`config["dns"]` |
+| 本机 DNS、探测与端口 | [本机维护记录](docs/FlClash-ASTER2.md) 和 [本分支脚本](Clash/FlClash.js) |
 | 仅将 AI 换成另一个机场节点 | **FlClash 客户端的 AI 策略组**，无需改 GitHub |
 
 **第一次自行修改时，优先从修改已有 `rules/*.yaml` 入手，不要先改整套 JavaScript。**
@@ -95,7 +97,7 @@ node --test tests/flclash.test.cjs
 修改文件后，需根据变更对象区分更新：
 
 - **改了 `FlClash.js`：** 在 FlClash 更新远程脚本，重新应用关联订阅。
-- **改了 `Clash/rules/direct.yaml`、`ai.yaml`、`mumu-ads.yaml` 等：** 让 Mihomo 刷新相应 Rule Provider；脚本更新与 GeoSite 更新不等于这份 YAML 已刷新。全部 Provider 使用 GitHub Raw，并采用独立于旧 CDN 的缓存路径。
+- **改了主分支已有的规则文件**　等待或手动刷新对应的 Rule Provider。更新脚本或 GeoSite 后，仍需确认该 YAML 的实际加载情况。
 - **MuMu 去广告生效条件：** 新 Provider 需要先同步 FlClash 远程脚本并重新应用订阅。主机版 MuMu 若绕过系统代理，单凭规则不能拦截；可检查连接记录，本机请保持 TUN 关闭。已缓存的开屏图片需另外清理；屏蔽消息中心域名也可能阻止正常通知。
 - **改了脚本中的地区/节点逻辑：** 重载后检查策略组候选和已保存的实际选择。
 - **改了 DNS：** 额外检查最终生效配置；必要时对照网卡抓包。GitHub Raw / jsDelivr 可能存在缓存延迟。
