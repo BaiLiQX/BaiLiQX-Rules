@@ -111,39 +111,60 @@ test('custom direct domains override business providers and are excluded from Gi
     'DOMAIN-SUFFIX,doc.auto-mas.top',
     'DOMAIN-SUFFIX,riic.autos',
     'DOMAIN-SUFFIX,pvidi.com',
+    'DOMAIN-SUFFIX,multifields.com',
+    'DOMAIN-SUFFIX,student.leapingcarp.com',
+    'DOMAIN-SUFFIX,huawei.com',
+    'DOMAIN-KEYWORD,goer',
   ];
   const directRules = readRules('direct.yaml');
   assert.deepEqual(directRules, wanted);
-  assert.ok(directRules.every(rule => /^DOMAIN-SUFFIX,[a-z0-9.-]+$/.test(rule)),
-    'Direct rules must use valid DOMAIN-SUFFIX syntax');
+  assert.ok(directRules.every(rule => /^DOMAIN-(SUFFIX|KEYWORD),[a-z0-9.-]+$/.test(rule)),
+    'Direct rules must use valid domain suffix or keyword syntax');
   for (const rule of directRules) assert.ok(!readRules('github.yaml').includes(rule), rule);
 });
 
-test('foreign DNS uses a GeoSite policy and AI precedes broader services', () => {
+test('AI precedes broader services', () => {
   const config = generate(input);
-  assert.ok(config.dns['nameserver-policy']['geosite:geolocation-!cn']);
-  assert.equal(config.dns['nameserver-policy']['geolocation-!cn'], undefined);
   assert.ok(config.rules.indexOf('RULE-SET,AI,AI') < config.rules.indexOf('RULE-SET,Google,Google'));
   assert.ok(config.rules.indexOf('RULE-SET,AI,AI') < config.rules.indexOf('RULE-SET,GitHub,GitHub'));
   assert.ok(config.rules.indexOf('RULE-SET,GitHub,GitHub') < config.rules.indexOf('RULE-SET,Microsoft,Microsoft'));
 });
 
-test('system-proxy configuration omits TUN hijack and routes foreign DoH via general proxy', () => {
-  const config = generate({ ...input, tun: { enable: true, 'dns-hijack': ['any:53'] } });
-  assert.equal(config.tun, undefined);
-  assert.equal(config.dns.listen, undefined);
-  assert.equal(config.dns['fake-ip-range'], '198.18.0.1/16');
-  const foreign = [
-    'https://cloudflare-dns.com/dns-query#外网通用',
-    'https://dns.google/dns-query#外网通用',
-  ];
-  assert.deepEqual(config.dns['nameserver-policy']['geosite:geolocation-!cn'], foreign);
-  assert.deepEqual(config.dns.fallback, foreign);
-  assert.deepEqual(config.dns['proxy-server-nameserver'], [
-    'https://dns.alidns.com/dns-query',
-    'https://doh.pub/dns-query',
-  ]);
-  assert.ok(config['proxy-groups'].some(group => group.name === '外网通用'));
+test('local override clears subscription DNS and TUN and uses IPv4 loopback', () => {
+  const config = generate({
+    ...input, ipv6: true, 'mixed-port': 7897, 'allow-lan': true, 'bind-address': '*',
+    tun: { enable: true, 'dns-hijack': ['any:53'] },
+    dns: { enable: true, listen: ':53', nameserver: ['8.8.8.8'], fallback: ['1.1.1.1'] },
+  });
+  assert.deepEqual(config.tun, { enable: false });
+  assert.deepEqual(config.dns, { enable: false, ipv6: false });
+  assert.equal(config.ipv6, false);
+  assert.equal(config['allow-lan'], false);
+  assert.equal(config['bind-address'], '127.0.0.1');
+  assert.equal(config['mixed-port'], 7890);
+  assert.equal(config.mode, 'rule');
+  assert.equal(config.profile['store-selected'], true);
+  assert.equal(config.profile['store-fake-ip'], false);
+  assert.equal(config.sniffer['force-dns-mapping'], false);
+});
+
+test('regional, automatic and fallback groups probe HTTPS without replacing nodes', () => {
+  const fixture = airportInput();
+  const fallback = fixture['proxy-groups'][2];
+  fallback.proxies.reverse();
+  Object.assign(fallback, { url: 'http://example.invalid/', timeout: 500, interval: 86400 });
+  const config = generate(fixture);
+  assert.deepEqual(config.proxies, fixture.proxies);
+  const groups = config['proxy-groups'];
+  assert.deepEqual(groups.find(g => g.name === '故障转移').proxies, fallback.proxies);
+  assert.equal(config['test-url'], 'https://www.gstatic.com/generate_204');
+  for (const name of ['台湾', '香港', '美国', '其他地区', '自动选择', '故障转移']) {
+    const group = groups.find(g => g.name === name);
+    assert.equal(group.url, config['test-url']);
+    assert.equal(group.timeout, 10000);
+    assert.equal(group.interval, 300);
+    assert.equal(group['expected-status'], 204);
+  }
 });
 
 function airportInput(name = '测试机场') {
@@ -215,12 +236,12 @@ test('an automatic airport group pointing to a business group cannot be offered 
   assertAcyclic(config);
 });
 
-test('general selector shows auto-select, failover, regions, then the airport group (not raw nodes)', () => {
+test('general selector shows failover, auto-select, regions, then the airport group (not raw nodes)', () => {
   const config = generate(airportInput());
   const general = config['proxy-groups'].find(group => group.name === '外网通用');
   const regions = config['proxy-groups'].filter(group => group.type === 'url-test' && group.name !== '自动选择');
   assert.equal(general.type, 'select');
-  assert.deepEqual(general.proxies, ['自动选择', '故障转移', ...regions.map(group => group.name), '测试机场']);
+  assert.deepEqual(general.proxies, ['故障转移', '自动选择', ...regions.map(group => group.name), '测试机场']);
   for (const region of regions) {
     assert.ok(region.proxies.every(name => input.proxies.some(proxy => proxy.name === name)));
   }
@@ -244,7 +265,7 @@ test('small airport group with only three nodes is still offered instead of expa
   };
   const config = generate(fixture);
   const general = config['proxy-groups'].find(group => group.name === '外网通用');
-  assert.deepEqual(general.proxies.slice(0, 2), ['自动选择', '故障转移']);
+  assert.deepEqual(general.proxies.slice(0, 2), ['故障转移', '自动选择']);
   assert.ok(general.proxies.includes('示例机场'));
   assert.ok(config['proxy-groups'].some(group => group.name === '示例机场'));
   assert.ok(general.proxies.every(name => !minimal.some(proxy => proxy.name === name)));
@@ -266,7 +287,7 @@ test('general selector skips airport groups that point back to itself or busines
   const config = generate(fixture);
   const general = config['proxy-groups'].find(group => group.name === '外网通用');
   assert.ok(!general.proxies.includes('测试机场'));
-  assert.deepEqual(general.proxies.slice(0, 2), ['自动选择', '故障转移']);
+  assert.deepEqual(general.proxies.slice(0, 2), ['故障转移', '自动选择']);
   assertAcyclic(config);
 });
 
@@ -279,7 +300,7 @@ test('multiple auto-select and failover groups are kept ahead of regional and ai
   const config = generate(fixture);
   const general = config['proxy-groups'].find(group => group.name === '外网通用');
   assert.deepEqual(general.proxies.slice(0, 4),
-    ['自动选择', '机场2 自动选择', '故障转移', '机场2 故障转移']);
+    ['故障转移', '机场2 故障转移', '自动选择', '机场2 自动选择']);
   assert.deepEqual(config['proxy-groups'].find(group => group.name === 'AI').proxies,
     ['外网通用', '自动选择', '机场2 自动选择', '故障转移', '机场2 故障转移',
       '香港', '台湾', '美国', '其他地区',

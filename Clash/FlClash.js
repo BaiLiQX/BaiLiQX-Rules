@@ -1,5 +1,10 @@
 const main = (config) => {
 
+  // 独立核心占用 7891，客户端继续使用 7890。
+  const LOCAL_MIXED_PORT = 7890;
+  const LOCAL_PROBE_URL = "https://www.gstatic.com/generate_204";
+  const LOCAL_PROBE_TIMEOUT = 10000;
+
   // ================================================================
   // FlClash / Mihomo Perfect-Rules v1.0
   //
@@ -22,7 +27,10 @@ const main = (config) => {
   // 1. Basic configuration
   // ================================================================
 
-  config["mixed-port"] = 7890;
+  config["mixed-port"] = LOCAL_MIXED_PORT;
+
+  config["bind-address"] = "127.0.0.1";
+  config["test-url"] = LOCAL_PROBE_URL;
 
   config["mode"] = "rule";
 
@@ -52,7 +60,7 @@ const main = (config) => {
 
   config["profile"] = {
     "store-selected": true,
-    "store-fake-ip": true
+    "store-fake-ip": false
   };
 
 
@@ -60,121 +68,9 @@ const main = (config) => {
   // 3. DNS
   // ================================================================
 
-  config["dns"] = {
-
-    "enable": true,
-
-    // No external DNS listener is needed for ordinary system-proxy traffic.
-
-    "prefer-h3": false,
-
-    "ipv6": false,
-
-    "enhanced-mode": "fake-ip",
-
-    "fake-ip-range": "198.18.0.1/16",
-
-    "fake-ip-filter": [
-      "+.lan",
-      "+.local",
-      "+.localhost",
-      "+.home.arpa",
-
-      "time.*.com",
-      "time.*.gov",
-      "pool.ntp.org",
-
-      "+.push.apple.com",
-
-      "mesu.apple.com",
-      "swscan.apple.com",
-
-      "captive.apple.com",
-
-      "connectivitycheck.gstatic.com",
-
-      "connectivitycheck.android.com",
-
-      "www.msftconnecttest.com",
-
-      "www.msftncsi.com"
-    ],
-
-    "default-nameserver": [
-      "223.5.5.5",
-      "119.29.29.29"
-    ],
-
-    "nameserver": [
-      "https://dns.alidns.com/dns-query",
-      "https://doh.pub/dns-query"
-    ],
-
-    "nameserver-policy": {
-
-      "geosite:cn": [
-        "https://dns.alidns.com/dns-query",
-        "https://doh.pub/dns-query"
-      ],
-
-      "geosite:private": [
-        "https://dns.alidns.com/dns-query",
-        "https://doh.pub/dns-query"
-      ],
-
-      "geosite:geolocation-!cn": [
-        "https://cloudflare-dns.com/dns-query#外网通用",
-        "https://dns.google/dns-query#外网通用"
-      ]
-
-    },
-
-    "proxy-server-nameserver": [
-      "https://dns.alidns.com/dns-query",
-      "https://doh.pub/dns-query"
-    ],
-
-    "direct-nameserver": [
-      "https://dns.alidns.com/dns-query",
-      "https://doh.pub/dns-query"
-    ],
-
-    "fallback": [
-      "https://cloudflare-dns.com/dns-query#外网通用",
-      "https://dns.google/dns-query#外网通用"
-    ],
-
-    "fallback-filter": {
-
-      "geoip": true,
-
-      "geoip-code": "CN",
-
-      "geosite": [
-        "gfw"
-      ],
-
-      "domain": [
-        "+.google.com",
-        "+.googleapis.com",
-        "+.googlevideo.com",
-        "+.youtube.com",
-        "+.github.com",
-        "+.openai.com",
-        "+.chatgpt.com",
-        "+.anthropic.com",
-        "+.claude.ai"
-      ]
-
-    }
-
-  };
-
-
-  // Keep TUN and system-level DNS interception out of this override.
-  // Remove TUN settings inherited from the subscription; FlClash controls
-  // whether to enable its own VPN/TUN mode on devices that need it.
-  delete config["tun"];
+  // 本机外网 UDP/53 超时。关闭内核 DNS 和 Fake-IP，使用系统解析。
+  config["dns"] = { "enable": false, "ipv6": false };
+  config["tun"] = { "enable": false };
 
 
   // ================================================================
@@ -187,7 +83,7 @@ const main = (config) => {
 
     "parse-pure-ip": true,
 
-    "force-dns-mapping": true,
+    "force-dns-mapping": false,
 
     "override-destination": true,
 
@@ -778,31 +674,31 @@ const main = (config) => {
     }
 
 
-    if (!isAutoSelectGroup(group.name)) {
+    const auto = isAutoSelectGroup(group.name);
+    if (!auto && group.type !== "fallback" && group.type !== "url-test") {
       return;
     }
 
+    group.url = LOCAL_PROBE_URL;
+    group.interval = 300;
+    group.timeout = LOCAL_PROBE_TIMEOUT;
+    group["expected-status"] = 204;
+
+    // 保留订阅中故障转移组的节点和优先级。
+    if (!auto) {
+      return;
+    }
 
     group.type = "url-test";
 
     group.proxies =
       proxyNames.slice();
 
-    group.url =
-      "https://www.gstatic.com/generate_204";
-
-    group.interval = 300;
-
-    group.timeout = 5000;
-
     group.tolerance = 50;
 
     group.lazy = true;
 
     group["max-failed-times"] = 3;
-
-    group["expected-status"] = 204;
-
 
     delete group["disable-udp"];
 
@@ -1172,12 +1068,11 @@ const main = (config) => {
 
       "proxies": nodes,
 
-      "url":
-        "https://www.gstatic.com/generate_204",
+      "url": LOCAL_PROBE_URL,
 
       "interval": 300,
 
-      "timeout": 5000,
+      "timeout": LOCAL_PROBE_TIMEOUT,
 
       "tolerance": 50,
 
@@ -1279,8 +1174,7 @@ const main = (config) => {
     .filter((group) => isAutoSelectGroup(group.name) || isFailoverGroup(group.name))
     .map((group) => group.name);
 
-  // Keep the general selector short: airport auto-select, failover,
-  // regional pools, then named airport all-node groups.
+  // 首次使用优先故障转移，已保存的选择仍由客户端管理。
   // Never expand raw subscription nodes in the general selector.
   const generalAutoOptions = airportGroupOptions
     .filter((name) => isAutoSelectGroup(name));
@@ -1299,8 +1193,8 @@ const main = (config) => {
     "name": "外网通用",
     "type": "select",
     "proxies": Array.from(new Set(
-      generalAutoOptions
-        .concat(generalFailoverOptions)
+      generalFailoverOptions
+        .concat(generalAutoOptions)
         .concat(availableRegions)
         .concat(airportAllNodeOptions)
     )),
